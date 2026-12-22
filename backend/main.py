@@ -1,6 +1,6 @@
 """SymbioLoop API. Production-oriented starter backend; no frontend files are modified."""
 from __future__ import annotations
-import os, math, hashlib, secrets, json, csv
+import os, math, hashlib, secrets, json, csv, re
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from pathlib import Path
@@ -158,10 +158,21 @@ def current_user(credentials:HTTPAuthorizationCredentials=Depends(security), db:
     if not user or not user.is_active: raise HTTPException(status_code=401,detail="User account not found or inactive")
     return user
 
-def material_match(a:str,b:str)->bool:
-    norm=lambda s:" ".join(s.lower().replace("-"," ").replace("_"," ").split())
-    x,y=norm(a),norm(b)
-    return x==y or x in y or y in x
+def material_match(a: str, b: str) -> bool:
+    polymers = ["hnbr", "nbr", "epdm", "silicone", "natural rubber", "neoprene", "viton", "sbr", "teflon"]
+
+    def polymer_of(name: str):
+        """Find which polymer a material name mentions, if any."""
+        for polymer in polymers:
+            if re.search(rf"\b{polymer}\b", name.lower()):
+                return polymer
+        return None
+
+    x, y = polymer_of(a), polymer_of(b)
+    if x and y:
+        return x == y  # same polymer means compatible
+    a, b = a.lower().strip(), b.lower().strip()
+    return a in b or b in a
 
 def distance_km(a:Industry,b:Industry)->Optional[float]:
     if None in (a.latitude,a.longitude,b.latitude,b.longitude): return None
