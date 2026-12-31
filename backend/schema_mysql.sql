@@ -96,5 +96,15 @@ CREATE TABLE IF NOT EXISTS notifications (
   INDEX ix_notification_created (created_at)
 ) ENGINE=InnoDB;
 
--- Verify the six tables exist:
+-- Optional supplier pricing stored in a separate table so waste_listings is unchanged:
+CREATE TABLE IF NOT EXISTS waste_listing_prices (
+  waste_id INT NOT NULL PRIMARY KEY,
+  price_per_kg FLOAT NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_price_waste FOREIGN KEY (waste_id) REFERENCES waste_listings(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Verify the seven tables exist:
 SHOW TABLES;
+
+

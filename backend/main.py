@@ -20,6 +20,7 @@ except ImportError:
         return False
 from sustainability import load_factor_config, build_summary
 from forecasting import build_forecast, month_index
+from matching import MATCH_WEIGHTS, haversine_distance_km, score_match, rank_matches
 import ai_llm
 import rag
 
@@ -114,6 +115,13 @@ class Notification(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
 
+class WasteListingPrice(Base):
+    """Optional price per kg for a waste listing (stored separately to avoid altering waste_listings)."""
+    __tablename__ = "waste_listing_prices"
+    waste_id: Mapped[int] = mapped_column(ForeignKey("waste_listings.id", ondelete="CASCADE"), primary_key=True)
+    price_per_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
 Base.metadata.create_all(bind=engine)
 
 CORS_ORIGINS = [
@@ -149,10 +157,10 @@ class IndustryOut(BaseModel):
     id:int; name:str; email:str; industry_type:str; location:str; latitude:Optional[float]; longitude:Optional[float]; phone:str; created_at:datetime
 class TokenOut(BaseModel): access_token:str; token_type:str="bearer"; user:IndustryOut
 class WasteIn(BaseModel):
-    material_type:str=Field(min_length=2,max_length=100); quantity_kg:float=Field(gt=0); quality_percent:float=Field(default=75,ge=0,le=100); description:str=""; location:str=""; status:str="Available"
+    material_type:str=Field(min_length=2,max_length=100); quantity_kg:float=Field(gt=0); quality_percent:float=Field(default=75,ge=0,le=100); description:str=""; location:str=""; status:str="Available"; price_per_kg:Optional[float]=Field(default=None,gt=0)
 class WasteOut(BaseModel):
     model_config=ConfigDict(from_attributes=True)
-    id:int; owner_id:int; material_type:str; quantity_kg:float; quality_percent:float; description:str; location:str; status:str; image_path:str; created_at:datetime
+    id:int; owner_id:int; material_type:str; quantity_kg:float; quality_percent:float; description:str; location:str; status:str; image_path:str; created_at:datetime; price_per_kg:Optional[float]=None
 class RequirementIn(BaseModel):
     material_type:str=Field(min_length=2,max_length=100); quantity_kg:float=Field(gt=0); min_quality_percent:float=Field(default=50,ge=0,le=100); description:str=""; location:str=""; status:str="Open"
 class RequirementOut(BaseModel):
@@ -213,12 +221,77 @@ def material_match(a: str, b: str) -> bool:
     return a in b or b in a
 
 def distance_km(a:Industry,b:Industry)->Optional[float]:
-    if None in (a.latitude,a.longitude,b.latitude,b.longitude): return None
-    r=6371
-    p1,p2=math.radians(a.latitude),math.radians(b.latitude)
-    dp=math.radians(b.latitude-a.latitude); dl=math.radians(b.longitude-a.longitude)
-    h=math.sin(dp/2)**2+math.cos(p1)*math.cos(p2)*math.sin(dl/2)**2
-    return 2*r*math.asin(min(1,math.sqrt(h)))
+    return haversine_distance_km(a.latitude,a.longitude,b.latitude,b.longitude)
+
+def parse_optional_price(value) -> Optional[float]:
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return None
+    if isinstance(value, bool):
+        raise HTTPException(400, "Price per kg must be a positive number")
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Price per kg must be a positive number")
+    if not math.isfinite(price) or price <= 0:
+        raise HTTPException(400, "Price per kg must be greater than zero")
+    return price
+
+def parse_optional_coordinates(latitude, longitude) -> tuple[Optional[float], Optional[float]]:
+    def _clean(val, label: str, lo: float, hi: float) -> Optional[float]:
+        if val is None or (isinstance(val, str) and val.strip() == ""):
+            return None
+        if isinstance(val, bool):
+            raise HTTPException(400, f"{label} must be a valid number between {lo:g} and {hi:g}")
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"{label} must be a valid number between {lo:g} and {hi:g}")
+        if not math.isfinite(num) or num < lo or num > hi:
+            raise HTTPException(400, f"{label} must be between {lo:g} and {hi:g}")
+        return num
+
+    lat = _clean(latitude, "Latitude", -90, 90)
+    lon = _clean(longitude, "Longitude", -180, 180)
+    if (lat is None) != (lon is None):
+        raise HTTPException(400, "Provide both latitude and longitude, or leave both empty")
+    return lat, lon
+
+def waste_price_map(db: Session, waste_ids: list[int]) -> dict[int, float]:
+    if not waste_ids:
+        return {}
+    rows = db.query(WasteListingPrice).filter(WasteListingPrice.waste_id.in_(waste_ids)).all()
+    return {row.waste_id: row.price_per_kg for row in rows}
+
+def waste_json(item: WasteListing, db: Session, prices: Optional[dict[int, float]] = None) -> dict:
+    if prices is not None:
+        price = prices.get(item.id)
+    else:
+        row = db.get(WasteListingPrice, item.id)
+        price = row.price_per_kg if row else None
+    return {
+        "id": item.id,
+        "owner_id": item.owner_id,
+        "material_type": item.material_type,
+        "quantity_kg": item.quantity_kg,
+        "quality_percent": item.quality_percent,
+        "description": item.description,
+        "location": item.location,
+        "status": item.status,
+        "image_path": item.image_path,
+        "created_at": item.created_at,
+        "price_per_kg": price,
+    }
+
+def set_waste_price(db: Session, waste_id: int, price_per_kg: Optional[float]) -> None:
+    existing = db.get(WasteListingPrice, waste_id)
+    if price_per_kg is None:
+        if existing:
+            db.delete(existing)
+    elif existing:
+        existing.price_per_kg = price_per_kg
+        existing.updated_at = datetime.utcnow()
+    else:
+        db.add(WasteListingPrice(waste_id=waste_id, price_per_kg=price_per_kg))
 
 def public_industry(u:Industry):
     return {"id":u.id,"name":u.name,"industry_type":u.industry_type,"location":u.location,"latitude":u.latitude,"longitude":u.longitude}
@@ -232,7 +305,8 @@ def health(): return {"status":"healthy","database":"connected","project":"Symbi
 def register(data:RegisterIn,db:Session=Depends(get_db)):
     email=data.email.lower()
     if db.query(Industry).filter(func.lower(Industry.email)==email).first(): raise HTTPException(409,"An account with this email already exists")
-    user=Industry(name=data.name.strip(),email=email,password_hash=hash_password(data.password),industry_type=data.industry_type,location=data.location,latitude=data.latitude,longitude=data.longitude,phone=data.phone)
+    lat,lon=parse_optional_coordinates(data.latitude,data.longitude)
+    user=Industry(name=data.name.strip(),email=email,password_hash=hash_password(data.password),industry_type=data.industry_type,location=data.location,latitude=lat,longitude=lon,phone=data.phone)
     db.add(user); db.commit(); db.refresh(user)
     return {"access_token":create_token(user),"user":user}
 @app.post("/api/auth/login",response_model=TokenOut)
@@ -245,7 +319,16 @@ def login(data:LoginIn,db:Session=Depends(get_db)):
 def me(user:Industry=Depends(current_user)): return user
 @app.patch("/api/profile",response_model=IndustryOut)
 def update_profile(data:dict,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
-    allowed={"name","industry_type","location","latitude","longitude","phone"}
+    target_id=data.get("id",data.get("industry_id"))
+    if target_id is not None and target_id != user.id:
+        raise HTTPException(403,"You can only update your own profile")
+    allowed={"name","industry_type","location","phone"}
+    if "latitude" in data or "longitude" in data:
+        new_lat=data.get("latitude",user.latitude)
+        new_lon=data.get("longitude",user.longitude)
+        lat,lon=parse_optional_coordinates(new_lat,new_lon)
+        user.latitude=lat
+        user.longitude=lon
     for k,v in data.items():
         if k in allowed: setattr(user,k,v)
     db.commit(); db.refresh(user); return user
@@ -258,31 +341,43 @@ def industries(db:Session=Depends(get_db),user:Industry=Depends(current_user),q:
 
 @app.post("/api/waste",response_model=WasteOut,status_code=201)
 def create_waste(data:WasteIn,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
-    item=WasteListing(owner_id=user.id,**data.model_dump()); db.add(item); db.commit(); db.refresh(item); return item
+    payload=data.model_dump()
+    price=parse_optional_price(payload.pop("price_per_kg",None))
+    item=WasteListing(owner_id=user.id,**payload); db.add(item); db.flush()
+    if price is not None:
+        set_waste_price(db,item.id,price)
+    db.commit(); db.refresh(item); return waste_json(item,db,{item.id:price} if price is not None else {})
 @app.get("/api/waste",response_model=List[WasteOut])
 def list_waste(db:Session=Depends(get_db),user:Industry=Depends(current_user),material_type:Optional[str]=None,status_filter:Optional[str]=Query(None,alias="status")):
     q=db.query(WasteListing)
     if material_type: q=q.filter(WasteListing.material_type.ilike(f"%{material_type}%"))
     if status_filter: q=q.filter(WasteListing.status==status_filter)
-    return q.order_by(WasteListing.created_at.desc()).all()
+    items=q.order_by(WasteListing.created_at.desc()).all()
+    prices=waste_price_map(db,[i.id for i in items])
+    return [waste_json(i,db,prices) for i in items]
 @app.get("/api/waste/{item_id}",response_model=WasteOut)
 def get_waste(item_id:int,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     item=db.get(WasteListing,item_id)
     if not item: raise HTTPException(404,"Waste listing not found")
-    return item
+    return waste_json(item,db)
 @app.patch("/api/waste/{item_id}",response_model=WasteOut)
 def update_waste(item_id:int,data:dict,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     item=db.get(WasteListing,item_id)
     if not item: raise HTTPException(404,"Waste listing not found")
     if item.owner_id!=user.id: raise HTTPException(403,"You can only update your own listing")
+    if "price_per_kg" in data:
+        price=parse_optional_price(data["price_per_kg"])
+        set_waste_price(db,item.id,price)
     for k,v in data.items():
         if k in {"material_type","quantity_kg","quality_percent","description","location","status"}: setattr(item,k,v)
-    db.commit(); db.refresh(item); return item
+    db.commit(); db.refresh(item); return waste_json(item,db)
 @app.delete("/api/waste/{item_id}",status_code=204)
 def delete_waste(item_id:int,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     item=db.get(WasteListing,item_id)
     if not item: raise HTTPException(404,"Waste listing not found")
     if item.owner_id!=user.id: raise HTTPException(403,"You can only delete your own listing")
+    price_row=db.get(WasteListingPrice,item.id)
+    if price_row: db.delete(price_row)
     db.delete(item); db.commit(); return None
 
 @app.post("/api/requirements",response_model=RequirementOut,status_code=201)
@@ -313,24 +408,64 @@ def delete_requirement(item_id:int,db:Session=Depends(get_db),user:Industry=Depe
 def matches(db:Session=Depends(get_db),user:Industry=Depends(current_user),limit:int=Query(100,ge=1,le=500)):
     wastes=db.query(WasteListing).filter(WasteListing.status=="Available",WasteListing.quantity_kg>0).all()
     reqs=db.query(MaterialRequirement).filter(MaterialRequirement.status=="Open",MaterialRequirement.quantity_kg>0).all()
-    out=[]
+    prices=waste_price_map(db,[w.id for w in wastes])
+    industries_by_id:dict[int,Industry]={}
+
+    def _get_industry(industry_id:int)->Optional[Industry]:
+        if industry_id not in industries_by_id:
+            found=db.get(Industry,industry_id)
+            if found: industries_by_id[industry_id]=found
+        return industries_by_id.get(industry_id)
+
+    compatible_pairs=[]
+    min_price_by_req:dict[int,float]={}
     for w in wastes:
-        supplier=db.get(Industry,w.owner_id)
+        supplier=_get_industry(w.owner_id)
         if not supplier: continue
+        w_price=prices.get(w.id)
         for r in reqs:
+            if r.owner_id==w.owner_id or not material_match(w.material_type,r.material_type) or w.quality_percent < r.min_quality_percent: continue
+            buyer=_get_industry(r.owner_id)
+            if not buyer: continue
+            if w_price is not None and w_price > 0:
+                if r.id not in min_price_by_req or w_price < min_price_by_req[r.id]:
+                    min_price_by_req[r.id]=w_price
             # Only show matches involving the authenticated industry; this also
             # prevents unrelated industries from initiating another pair's exchange.
-            if user.id not in (w.owner_id, r.owner_id): continue
-            if r.owner_id==w.owner_id or not material_match(w.material_type,r.material_type) or w.quality_percent < r.min_quality_percent: continue
-            buyer=db.get(Industry,r.owner_id)
-            qty=min(w.quantity_kg,r.quantity_kg)
-            qty_score=min(100,qty/max(w.quantity_kg,r.quantity_kg)*100)
-            quality_score=min(100,w.quality_percent)
-            dist=distance_km(supplier,buyer)
-            location_score=75 if dist is None else max(0,100-dist/5)
-            score=round(0.55*quality_score+0.25*qty_score+0.20*location_score,1)
-            out.append({"waste_id":w.id,"requirement_id":r.id,"supplier":public_industry(supplier),"buyer":public_industry(buyer),"material_type":w.material_type,"available_kg":w.quantity_kg,"required_kg":r.quantity_kg,"suggested_quantity_kg":qty,"quality_percent":w.quality_percent,"distance_km":round(dist,2) if dist is not None else None,"compatibility_score":score,"reasons":["Material type is compatible",f"Quality {w.quality_percent:.0f}% meets minimum {r.min_quality_percent:.0f}%",f"Quantity available for exchange: {qty:g} kg"],"score_type":"rule-based; not a trained ML model"})
-    return sorted(out,key=lambda x:x["compatibility_score"],reverse=True)[:limit]
+            if user.id in (w.owner_id, r.owner_id):
+                compatible_pairs.append((w,r,supplier,buyer,w_price))
+
+    out=[]
+    for w,r,supplier,buyer,w_price in compatible_pairs:
+        dist=distance_km(supplier,buyer)
+        scored=score_match(
+            available_kg=w.quantity_kg,
+            required_kg=r.quantity_kg,
+            price_per_kg=w_price,
+            min_price_for_requirement=min_price_by_req.get(r.id),
+            distance_km=dist,
+        )
+        reasons=[
+            "Material type is compatible",
+            f"Quality {w.quality_percent:.0f}% meets minimum {r.min_quality_percent:.0f}%",
+            f"Quantity available for exchange: {scored['suggested_quantity_kg']:g} kg",
+            scored["price_label"],
+            scored["distance_label"],
+        ]
+        out.append({
+            "waste_id":w.id,
+            "requirement_id":r.id,
+            "supplier":public_industry(supplier),
+            "buyer":public_industry(buyer),
+            "material_type":w.material_type,
+            "available_kg":w.quantity_kg,
+            "required_kg":r.quantity_kg,
+            "quality_percent":w.quality_percent,
+            **scored,
+            "reasons":reasons,
+            "score_type":"rule-based; not a trained ML model",
+        })
+    return rank_matches(out,limit=limit)
 
 EXCHANGE_TRANSITIONS = {
     "Requested": {"Accepted", "Rejected", "Cancelled"},
@@ -615,7 +750,8 @@ Strict safety and accuracy rules:
 5. NEVER invent or estimate prices, quantities, test results, statuses, or certifications. (If a document says certification status is unconfirmed, state that explicitly.)
 6. If <company_data> shows zero matches, exchanges, waste listings, or requirements, say so clearly.
 7. Do NOT write a "Source:" or "Sources:" line in your answer, because the UI already displays Sources badges beneath your message.
-8. When showing exchanges, include ONLY these columns/fields: Exchange ID, Status, Your role, Company, Material, Quantity (kg), Last updated. Do NOT include Notes. Use clean Markdown (headings, lists, or tables where helpful) and no raw HTML."""
+8. When showing exchanges, include ONLY these columns/fields: Exchange ID, Status, Your role, Company, Material, Quantity (kg), Last updated. Do NOT include Notes. Use clean Markdown (headings, lists, or tables where helpful) and no raw HTML.
+9. When showing matches, keep the exact ranked order and score out of 100 from <company_data>, include the score breakdown (Quantity fit, Price, Straight-line distance), label distance as straight-line distance, and show "Price not given" or "Location not given" when missing."""
 
 
 def _format_ist(dt: Optional[datetime]) -> Optional[str]:
@@ -811,13 +947,22 @@ def _build_assistant_context(message: str, db: Session, user: Industry) -> tuple
         else:
             compact = [
                 {
+                    "rank": m["rank"],
                     "material_type": m["material_type"],
                     "supplier": m["supplier"]["name"],
                     "buyer": m["buyer"]["name"],
                     "suggested_quantity_kg": m["suggested_quantity_kg"],
                     "quality_percent": m["quality_percent"],
+                    "price_per_kg": m["price_per_kg"],
+                    "price_label": m["price_label"],
                     "distance_km": m["distance_km"],
+                    "distance_label": m["distance_label"],
                     "compatibility_score": m["compatibility_score"],
+                    "max_score": m["max_score"],
+                    "score_breakdown": {
+                        k: f"{v['points']:g}/{v['weight']}" + ("" if v["available"] else f" ({v['display']})")
+                        for k, v in m["score_breakdown"].items()
+                    },
                     "waste_id": m["waste_id"],
                     "requirement_id": m["requirement_id"],
                 }
