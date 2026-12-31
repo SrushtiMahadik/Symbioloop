@@ -118,3 +118,29 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .avail-row small{font-size:10px;color:#89958f;margin-top:2px}
 .avail-row span{font-size:11px;font-weight:600}
 .avail-row em{font-style:normal;background:#e9f8ef;color:#16864b;border-radius:12px;padding:4px 8px;font-size:9px}
+
+/* assistant markdown, tables, citations & error state */
+.chat-card{max-width:1120px}
+.message.ai{max-width:96%;min-width:0}
+.message.ai .msg-bubble{display:flex;flex-direction:column;gap:8px;padding:12px 15px;border-radius:10px;background:#e8f6ed;color:#294038;max-width:100%;min-width:0}
+.message.ai.error .msg-bubble{background:#fdecec;border:1px solid #f2c6c6;color:#9b2828}
+.message.ai .msg-bubble div{padding:0;border-radius:0;background:transparent}
+.msg-markdown{font-size:12px;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+.msg-markdown>:first-child{margin-top:0}
+.msg-markdown>:last-child{margin-bottom:0}
+.msg-markdown p{margin:0 0 8px}
+.msg-markdown ul,.msg-markdown ol{margin:4px 0 8px;padding-left:20px}
+.msg-markdown li{margin:2px 0}
+.msg-markdown h1,.msg-markdown h2,.msg-markdown h3,.msg-markdown h4{margin:10px 0 6px;font-size:13px;color:#14362a}
+.msg-markdown code{background:rgba(21,148,81,.12);padding:1px 5px;border-radius:4px;font-size:11px}
+.msg-markdown pre{overflow-x:auto;background:#f4faf6;border:1px solid #cfe3d7;border-radius:6px;padding:8px 10px;margin:6px 0}
+.msg-markdown pre code{background:transparent;padding:0}
+.message.ai .msg-bubble .md-table-wrap{width:100%;overflow-x:auto;margin:6px 0;padding:0;border:1px solid #c6e2d2;border-radius:8px;background:#fff}
+.msg-markdown table{width:100%;min-width:560px;border-collapse:collapse;font-size:11px;background:#fff}
+.msg-markdown th,.msg-markdown td{padding:8px 10px;border:1px solid #dcebe2;text-align:left;vertical-align:top;white-space:nowrap}
+.msg-markdown th{background:#159451;color:#fff;font-weight:700}
+.msg-markdown tbody tr:nth-child(even){background:#f5fbf7}
+.msg-sources{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:7px!important;border-top:1px solid rgba(21,148,81,.18)}
+.msg-sources-label{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:#4f6058}
+.source-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:12px;background:#fff;border:1px solid #cbe4d6;color:#16864b;font-size:10px;font-weight:600}
+@media(max-width:600px){.message.ai{max-width:100%}}
