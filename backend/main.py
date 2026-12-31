@@ -4,6 +4,7 @@ import os, math, hashlib, secrets, json, csv, re
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from pathlib import Path
+from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Query  # type: ignore[import-not-found]
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore[import-not-found]
@@ -93,10 +94,41 @@ class Exchange(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+class ExchangeHistory(Base):
+    __tablename__ = "exchange_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    exchange_id: Mapped[int] = mapped_column(ForeignKey("exchanges.id"), index=True)
+    status: Mapped[str] = mapped_column(String(40), nullable=False)
+    changed_by_id: Mapped[int] = mapped_column(ForeignKey("industries.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("industries.id"), index=True)
+    exchange_id: Mapped[Optional[int]] = mapped_column(ForeignKey("exchanges.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(Text, default="")
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
 Base.metadata.create_all(bind=engine)
 
+CORS_ORIGINS = [
+    "http://127.0.0.1:5174",
+    "http://localhost:5174",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+]
 app = FastAPI(title="SymbioLoop API", version="1.0.0", description="Backend APIs for rubber waste exchange, matching and sustainability.")
-app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 security = HTTPBearer(auto_error=False)
 
 # --- DTOs ---
@@ -172,6 +204,10 @@ def material_match(a: str, b: str) -> bool:
     if x and y:
         return x == y  # same polymer means compatible
     a, b = a.lower().strip(), b.lower().strip()
+    generic = {"rubber scrap", "any", "any polymer", "any rubber"}
+    # A buyer who leaves Preferred Polymer as "Any" creates a generic "Rubber scrap" requirement.
+    if a in generic or b in generic:
+        return True
     return a in b or b in a
 
 def distance_km(a:Industry,b:Industry)->Optional[float]:
@@ -294,6 +330,77 @@ def matches(db:Session=Depends(get_db),user:Industry=Depends(current_user),limit
             out.append({"waste_id":w.id,"requirement_id":r.id,"supplier":public_industry(supplier),"buyer":public_industry(buyer),"material_type":w.material_type,"available_kg":w.quantity_kg,"required_kg":r.quantity_kg,"suggested_quantity_kg":qty,"quality_percent":w.quality_percent,"distance_km":round(dist,2) if dist is not None else None,"compatibility_score":score,"reasons":["Material type is compatible",f"Quality {w.quality_percent:.0f}% meets minimum {r.min_quality_percent:.0f}%",f"Quantity available for exchange: {qty:g} kg"],"score_type":"rule-based; not a trained ML model"})
     return sorted(out,key=lambda x:x["compatibility_score"],reverse=True)[:limit]
 
+EXCHANGE_TRANSITIONS = {
+    "Requested": {"Accepted", "Rejected", "Cancelled"},
+    "Accepted": {"Completed", "Cancelled"},
+    "Rejected": set(),
+    "Completed": set(),
+    "Cancelled": set(),
+}
+
+def exchange_code(ex: Exchange) -> str:
+    year = ex.created_at.year if ex.created_at else datetime.utcnow().year
+    return f"EX-{year}-{ex.id:04d}"
+
+def exchange_sender_id(ex: Exchange, db: Session) -> int:
+    first_req = (
+        db.query(ExchangeHistory)
+        .filter(ExchangeHistory.exchange_id == ex.id, ExchangeHistory.status == "Requested")
+        .order_by(ExchangeHistory.created_at.asc(), ExchangeHistory.id.asc())
+        .first()
+    )
+    # Old records created before exchange_history existed default to the buyer as sender.
+    return first_req.changed_by_id if first_req else ex.buyer_id
+
+def allowed_exchange_actions(ex: Exchange, user_id: int, sender_id: int) -> list[str]:
+    if user_id not in (ex.supplier_id, ex.buyer_id):
+        return []
+    actions: list[str] = []
+    if ex.status == "Requested":
+        if user_id != sender_id:
+            actions.extend(["Accepted", "Rejected"])
+        else:
+            actions.append("Cancelled")
+    elif ex.status == "Accepted":
+        if user_id == ex.buyer_id:
+            actions.append("Completed")
+        actions.append("Cancelled")
+    return actions
+
+def permission_error_for_status(ex: Exchange, new_status: str, user_id: int, sender_id: int) -> Optional[str]:
+    if ex.status == "Requested":
+        if new_status in ("Accepted", "Rejected") and user_id == sender_id:
+            return "The company that sent the request cannot accept or reject it"
+        if new_status == "Cancelled" and user_id != sender_id:
+            return "Only the company that sent the request can cancel it while it is Requested"
+    elif ex.status == "Accepted":
+        if new_status == "Completed" and user_id != ex.buyer_id:
+            return "Only the buyer can mark this exchange as Completed"
+    return None
+
+def notify_other_company(db: Session, ex: Exchange, actor: Industry, title: str, message: str) -> None:
+    recipient_id = ex.buyer_id if actor.id == ex.supplier_id else ex.supplier_id
+    db.add(Notification(recipient_id=recipient_id, exchange_id=ex.id, title=title, message=message))
+
+def check_exchange_quantity(ex: Exchange, db: Session, action: str) -> tuple[WasteListing, MaterialRequirement]:
+    waste = db.get(WasteListing, ex.waste_id)
+    req = db.get(MaterialRequirement, ex.requirement_id)
+    if not waste:
+        raise HTTPException(400, f"Cannot {action} exchange: the linked waste listing no longer exists")
+    if not req:
+        raise HTTPException(400, f"Cannot {action} exchange: the linked requirement no longer exists")
+    if ex.quantity_kg > waste.quantity_kg:
+        raise HTTPException(400, f"Cannot {action} exchange: not enough waste quantity left ({waste.quantity_kg:g} kg available, {ex.quantity_kg:g} kg needed)")
+    if ex.quantity_kg > req.quantity_kg:
+        raise HTTPException(400, f"Cannot {action} exchange: not enough requirement quantity left ({req.quantity_kg:g} kg remaining, {ex.quantity_kg:g} kg needed)")
+    return waste, req
+
+def record_history(db: Session, ex: Exchange, status_value: str, user_id: int, when: Optional[datetime] = None) -> None:
+    kwargs = {"exchange_id": ex.id, "status": status_value, "changed_by_id": user_id}
+    if when is not None:
+        kwargs["created_at"] = when
+    db.add(ExchangeHistory(**kwargs))
+
 @app.post("/api/exchanges",status_code=201)
 def create_exchange(data:ExchangeIn,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     waste=db.get(WasteListing,data.waste_id); req=db.get(MaterialRequirement,data.requirement_id)
@@ -303,29 +410,89 @@ def create_exchange(data:ExchangeIn,db:Session=Depends(get_db),user:Industry=Dep
     if waste.quality_percent<req.min_quality_percent: raise HTTPException(400,"Waste quality is below the buyer's minimum")
     if data.quantity_kg>waste.quantity_kg or data.quantity_kg>req.quantity_kg: raise HTTPException(400,"Requested quantity exceeds available or required quantity")
     if user.id not in (waste.owner_id,req.owner_id): raise HTTPException(403,"Only the supplier or buyer can create this exchange request")
+    duplicate=db.query(Exchange).filter(Exchange.waste_id==waste.id,Exchange.requirement_id==req.id,Exchange.status.in_(["Requested","Accepted"])).first()
+    if duplicate: raise HTTPException(409,f"An active exchange ({exchange_code(duplicate)}) already exists for this waste listing and requirement")
     ex=Exchange(waste_id=waste.id,requirement_id=req.id,supplier_id=waste.owner_id,buyer_id=req.owner_id,quantity_kg=data.quantity_kg,notes=data.notes)
-    db.add(ex); db.commit(); db.refresh(ex); return exchange_json(ex,db)
+    db.add(ex); db.flush()
+    record_history(db,ex,"Requested",user.id,when=ex.created_at)
+    code=exchange_code(ex)
+    notify_other_company(db,ex,user,"New exchange request",f"{user.name} sent request {code} for {ex.quantity_kg:g} kg of {waste.material_type}.")
+    db.commit(); db.refresh(ex); return exchange_json(ex,db,user.id)
 
-def exchange_json(ex:Exchange,db:Session):
+def exchange_json(ex:Exchange,db:Session,viewer_id:Optional[int]=None):
     w=db.get(WasteListing,ex.waste_id); r=db.get(MaterialRequirement,ex.requirement_id)
-    return {"id":ex.id,"waste_id":ex.waste_id,"requirement_id":ex.requirement_id,"supplier_id":ex.supplier_id,"buyer_id":ex.buyer_id,"quantity_kg":ex.quantity_kg,"status":ex.status,"estimated_transport_cost":ex.estimated_transport_cost,"notes":ex.notes,"created_at":ex.created_at,"material_type":w.material_type if w else None,"supplier":public_industry(db.get(Industry,ex.supplier_id)),"buyer":public_industry(db.get(Industry,ex.buyer_id))}
+    supplier=db.get(Industry,ex.supplier_id); buyer=db.get(Industry,ex.buyer_id)
+    sender_id=exchange_sender_id(ex,db)
+    rows=db.query(ExchangeHistory).filter(ExchangeHistory.exchange_id==ex.id).order_by(ExchangeHistory.created_at.asc(),ExchangeHistory.id.asc()).all()
+    history=[]
+    for row in rows:
+        actor=db.get(Industry,row.changed_by_id)
+        history.append({"id":row.id,"status":row.status,"changed_by_id":row.changed_by_id,"changed_by_name":actor.name if actor else f"Industry {row.changed_by_id}","created_at":row.created_at})
+    return {
+        "id":ex.id,
+        "exchange_code":exchange_code(ex),
+        "waste_id":ex.waste_id,
+        "requirement_id":ex.requirement_id,
+        "supplier_id":ex.supplier_id,
+        "buyer_id":ex.buyer_id,
+        "requested_by_id":sender_id,
+        "quantity_kg":ex.quantity_kg,
+        "status":ex.status,
+        "estimated_transport_cost":ex.estimated_transport_cost,
+        "notes":ex.notes,
+        "created_at":ex.created_at,
+        "updated_at":ex.updated_at,
+        "material_type":w.material_type if w else None,
+        "supplier":public_industry(supplier) if supplier else None,
+        "buyer":public_industry(buyer) if buyer else None,
+        "allowed_actions":allowed_exchange_actions(ex,viewer_id,sender_id) if viewer_id is not None else [],
+        "history":history,
+    }
 @app.get("/api/exchanges")
 def list_exchanges(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     q=db.query(Exchange).filter((Exchange.supplier_id==user.id)|(Exchange.buyer_id==user.id)).order_by(Exchange.created_at.desc())
-    return [exchange_json(x,db) for x in q.all()]
+    return [exchange_json(x,db,user.id) for x in q.all()]
 @app.patch("/api/exchanges/{exchange_id}")
 def update_exchange(exchange_id:int,data:ExchangeStatusIn,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     ex=db.get(Exchange,exchange_id)
     if not ex: raise HTTPException(404,"Exchange not found")
     if user.id not in (ex.supplier_id,ex.buyer_id): raise HTTPException(403,"Not authorized for this exchange")
-    allowed={"Requested":{"Accepted","Rejected","Cancelled"},"Accepted":{"Completed","Cancelled"},"Rejected":set(),"Completed":set(),"Cancelled":set()}
-    if data.status not in allowed.get(ex.status,set()): raise HTTPException(400,f"Cannot change status from {ex.status} to {data.status}")
+    if data.status not in EXCHANGE_TRANSITIONS.get(ex.status,set()): raise HTTPException(400,f"Cannot change status from {ex.status} to {data.status}")
+    sender_id=exchange_sender_id(ex,db)
+    err=permission_error_for_status(ex,data.status,user.id,sender_id)
+    if err: raise HTTPException(403,err)
+    waste=req=None
+    if data.status in ("Accepted","Completed"):
+        waste,req=check_exchange_quantity(ex,db,"accept" if data.status=="Accepted" else "complete")
     ex.status=data.status
     if data.status=="Completed":
-        waste=db.get(WasteListing,ex.waste_id); req=db.get(MaterialRequirement,ex.requirement_id)
-        if waste: waste.quantity_kg=max(0,waste.quantity_kg-ex.quantity_kg); waste.status="Available" if waste.quantity_kg>0 else "Exchanged"
-        if req: req.quantity_kg=max(0,req.quantity_kg-ex.quantity_kg); req.status="Open" if req.quantity_kg>0 else "Fulfilled"
-    db.commit(); db.refresh(ex); return exchange_json(ex,db)
+        waste.quantity_kg=max(0,waste.quantity_kg-ex.quantity_kg); waste.status="Available" if waste.quantity_kg>0 else "Exchanged"
+        req.quantity_kg=max(0,req.quantity_kg-ex.quantity_kg); req.status="Open" if req.quantity_kg>0 else "Fulfilled"
+    record_history(db,ex,data.status,user.id)
+    code=exchange_code(ex)
+    notify_other_company(db,ex,user,f"Exchange {data.status}",f"{user.name} marked {code} as {data.status}.")
+    db.commit(); db.refresh(ex); return exchange_json(ex,db,user.id)
+
+def notification_json(n: Notification):
+    return {"id":n.id,"recipient_id":n.recipient_id,"exchange_id":n.exchange_id,"title":n.title,"message":n.message,"is_read":n.is_read,"created_at":n.created_at}
+
+@app.get("/api/notifications")
+def list_notifications(db:Session=Depends(get_db),user:Industry=Depends(current_user),limit:int=Query(30,ge=1,le=100)):
+    items=db.query(Notification).filter(Notification.recipient_id==user.id).order_by(Notification.created_at.desc(),Notification.id.desc()).limit(limit).all()
+    unread=db.query(func.count(Notification.id)).filter(Notification.recipient_id==user.id,Notification.is_read==False).scalar() or 0
+    return {"items":[notification_json(n) for n in items],"unread_count":int(unread)}
+
+@app.patch("/api/notifications/{notification_id}/read")
+def mark_notification_read(notification_id:int,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    n=db.get(Notification,notification_id)
+    if not n: raise HTTPException(404,"Notification not found")
+    if n.recipient_id!=user.id: raise HTTPException(403,"Not authorized for this notification")
+    n.is_read=True; db.commit(); db.refresh(n); return notification_json(n)
+
+@app.post("/api/notifications/read-all")
+def mark_all_notifications_read(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    updated=db.query(Notification).filter(Notification.recipient_id==user.id,Notification.is_read==False).update({"is_read":True},synchronize_session=False)
+    db.commit(); return {"marked_read":int(updated)}
 
 def load_synthetic_records() -> list[dict]:
     """Read bundled, clearly-labelled synthetic certificate records without requiring pandas."""

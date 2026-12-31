@@ -67,5 +67,34 @@ CREATE TABLE IF NOT EXISTS exchanges (
   INDEX ix_exchange_supplier (supplier_id), INDEX ix_exchange_buyer (buyer_id), INDEX ix_exchange_status (status)
 ) ENGINE=InnoDB;
 
--- Verify the four tables exist:
+CREATE TABLE IF NOT EXISTS exchange_history (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  exchange_id INT NOT NULL,
+  status VARCHAR(40) NOT NULL,
+  changed_by_id INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_history_exchange FOREIGN KEY (exchange_id) REFERENCES exchanges(id),
+  CONSTRAINT fk_history_actor FOREIGN KEY (changed_by_id) REFERENCES industries(id),
+  INDEX ix_history_exchange (exchange_id),
+  INDEX ix_history_actor (changed_by_id),
+  INDEX ix_history_created (created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  recipient_id INT NOT NULL,
+  exchange_id INT NULL,
+  title VARCHAR(160) NOT NULL,
+  message TEXT NOT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_notification_recipient FOREIGN KEY (recipient_id) REFERENCES industries(id),
+  CONSTRAINT fk_notification_exchange FOREIGN KEY (exchange_id) REFERENCES exchanges(id),
+  INDEX ix_notification_recipient (recipient_id),
+  INDEX ix_notification_exchange (exchange_id),
+  INDEX ix_notification_read (is_read),
+  INDEX ix_notification_created (created_at)
+) ENGINE=InnoDB;
+
+-- Verify the six tables exist:
 SHOW TABLES;
