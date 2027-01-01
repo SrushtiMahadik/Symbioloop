@@ -13,6 +13,7 @@ import Exchanges from "./pages/Exchanges";
 import Sustainability from "./pages/Sustainability";
 import Profile from "./pages/Profile";
 import NotFound from "./pages/NotFound";
+import Admin from "./pages/Admin";
 import { getToken } from "./api";
 
 function Protected({ children }) { return getToken() ? children : <Navigate to="/login" replace />; }
@@ -32,6 +33,7 @@ export default function App(){
     <Route path="/optimization" element={<Protected><Optimization/></Protected>}/>
     <Route path="/exchanges" element={<Protected><Exchanges/></Protected>}/>
     <Route path="/sustainability" element={<Protected><Sustainability/></Protected>}/>
+    <Route path="/admin" element={<Admin/>}/>
     <Route path="*" element={<NotFound/>}/>
   </Routes>
 }

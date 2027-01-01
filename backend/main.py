@@ -1127,3 +1127,8 @@ def dashboard(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
 @app.get("/api/modules")
 def modules():
     return {"modules":[{"name":"Authentication","status":"implemented"},{"name":"Waste management","status":"implemented"},{"name":"Material requirements","status":"implemented"},{"name":"Rule-based matching","status":"implemented"},{"name":"Exchange workflow","status":"implemented"},{"name":"Demand forecast","status":"statistical models with rolling backtest (MAE, RMSE, MAPE)"},{"name":"Cost optimization","status":"estimated; requires coordinates for distances"},{"name":"Assistant","status":"Groq LLM with scoped DB helpers and TF-IDF document retrieval" if ai_llm.is_configured() else "Groq API key not configured"},{"name":"Rubber image classification","status":"requires trained model/dataset"},{"name":"Sustainability","status":"database-derived; CO2 estimate uses a configurable emission factor"}]}
+
+# --- admin panel ---
+import sys
+from admin import build_router
+app.include_router(build_router(sys.modules[__name__]))
