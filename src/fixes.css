@@ -165,3 +165,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .admin-bar{display:grid;grid-template-columns:90px 1fr 30px;gap:10px;align-items:center;margin:8px 0}
 .admin-bar i{background:#eef2ef;border-radius:6px;height:10px}
 .admin-bar em{display:block;height:10px;border-radius:6px;background:#1b9a56}
+
+/* quality check */
+.quality-table{overflow-x:auto}
+.quality-table table{width:100%;border-collapse:collapse;font-size:13px}
+.quality-table th,.quality-table td{text-align:left;padding:8px 10px;border-bottom:1px solid #e1ece5}
+.quality-table .q-pass{color:#16864b;font-weight:700}
+.quality-table .q-fail{color:#a02a2a;font-weight:700}

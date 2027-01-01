@@ -24,6 +24,7 @@ from forecasting import build_forecast, month_index
 from matching import MATCH_WEIGHTS, haversine_distance_km, score_match, rank_matches
 import ai_llm
 import rag
+import quality
 
 APP_DIR = Path(__file__).resolve().parent
 load_dotenv(APP_DIR / ".env")
@@ -1135,6 +1136,20 @@ def dashboard(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
 @app.get("/api/modules")
 def modules():
     return {"modules":[{"name":"Authentication","status":"implemented"},{"name":"Waste management","status":"implemented"},{"name":"Material requirements","status":"implemented"},{"name":"Rule-based matching","status":"implemented"},{"name":"Exchange workflow","status":"implemented"},{"name":"Demand forecast","status":"statistical models with rolling backtest (MAE, RMSE, MAPE)"},{"name":"Cost optimization","status":"estimated; requires coordinates for distances"},{"name":"Assistant","status":"Groq LLM with scoped DB helpers and TF-IDF document retrieval" if ai_llm.is_configured() else "Groq API key not configured"},{"name":"Rubber image classification","status":"requires trained model/dataset"},{"name":"Sustainability","status":"database-derived; CO2 estimate uses a configurable emission factor"}]}
+
+# --- quality check ---
+class QualityIn(BaseModel): grade:str; values:dict
+
+@app.get("/api/quality/grades")
+def quality_grades(user:Industry=Depends(current_user)):
+    return [{"grade":name,"parameters":g["parameters"]} for name,g in quality.grades().items()]
+
+@app.post("/api/quality/check")
+def quality_check(data:QualityIn,user:Industry=Depends(current_user)):
+    try:
+        return quality.check(data.grade,data.values)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
 
 # --- admin panel ---
 import sys

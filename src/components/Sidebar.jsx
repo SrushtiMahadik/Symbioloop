@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Leaf, LayoutDashboard, UserRound, PlusCircle, ClipboardList, Sparkles, Handshake, MessageCircle, LogOut, TrendingUp, Truck, X } from "lucide-react";
+import { Leaf, LayoutDashboard, UserRound, PlusCircle, ClipboardList, Sparkles, Handshake, MessageCircle, LogOut, TrendingUp, Truck, ClipboardCheck, X } from "lucide-react";
 import Logo from "./Logo";
 import { clearSession } from "../api";
 
@@ -10,6 +10,7 @@ const navItems = [
   ["/waste", "Add Waste", PlusCircle],
   ["/requirement", "Add Requirement", ClipboardList],
   ["/matches", "Find Matches", Sparkles],
+  ["/quality", "Quality Check", ClipboardCheck],
   ["/forecast", "Demand Forecast", TrendingUp],
   ["/optimization", "Cost & Route", Truck],
   ["/exchanges", "Exchanges", Handshake],
