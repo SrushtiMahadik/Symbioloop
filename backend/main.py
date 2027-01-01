@@ -1095,6 +1095,14 @@ async def vision_predict(file:UploadFile=File(...),user:Industry=Depends(current
     content=await file.read()
     if len(content)>10*1024*1024: raise HTTPException(413,"Image must be 10 MB or smaller")
     if not content: raise HTTPException(400,"The uploaded image is empty")
+    if (APP_DIR / "models" / "mobilenet_rubber.pt").exists():
+        try:
+            from vision import predict
+            result=predict(content)
+        except Exception as exc:
+            raise HTTPException(500,f"Image classification failed: {exc}")
+        low=result["confidence"]<0.5
+        return {"status":"success","filename":file.filename,**result,"model":"MobileNetV2 transfer learning (prototype)","warning":("Low confidence. " if low else "")+"Prototype trained on very few photos. Confirm the material before industrial use."}
     model_path=APP_DIR / "models" / "rubber_waste_classifier.joblib"
     if not model_path.exists():
         return {"status":"model_not_configured","filename":file.filename,"bytes_received":len(content),"prediction":None,"confidence":None,"message":"Image upload was received. To enable actual classification, add labelled images under backend/dataset/<class_name>/ and run train_vision_model.py. No class is guessed without a trained model."}
