@@ -1,6 +1,6 @@
 """Checks for forecasting.py. Run from the backend folder: python test_forecasting.py"""
 from forecasting import (build_forecast, monthly_series, month_key, month_index,
-                         model_mean3, model_linear, MIN_POINTS)
+                         model_mean3, model_linear, model_forest, MIN_POINTS)
 
 
 def months(n, start=(2024, 1)):
@@ -67,6 +67,13 @@ def test_short_series_is_not_validated():
 def test_empty_input():
     r = build_forecast([], horizon=3)
     assert r["history"] == [] and r["forecast"] == []
+
+
+def test_random_forest_is_compared():
+    pairs = [(m, 100 + (i % 4) * 20) for i, m in enumerate(months(24))]
+    r = build_forecast(pairs, horizon=3)
+    assert "forest" in [m["name"] for m in r["models"]]
+    assert all(v >= 0 for v in model_forest([p[1] for p in pairs], 3))
 
 
 if __name__ == "__main__":

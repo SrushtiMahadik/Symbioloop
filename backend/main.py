@@ -25,6 +25,7 @@ from matching import MATCH_WEIGHTS, haversine_distance_km, score_match, rank_mat
 import ai_llm
 import rag
 import quality
+from shortages import build_shortages
 
 APP_DIR = Path(__file__).resolve().parent
 load_dotenv(APP_DIR / ".env")
@@ -1150,6 +1151,13 @@ def quality_check(data:QualityIn,user:Industry=Depends(current_user)):
         return quality.check(data.grade,data.values)
     except ValueError as exc:
         raise HTTPException(400,str(exc))
+
+# --- material shortages ---
+@app.get("/api/shortages")
+def shortages(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    demand=db.query(MaterialRequirement.material_type,MaterialRequirement.quantity_kg).filter(MaterialRequirement.status=="Open").all()
+    supply=db.query(WasteListing.material_type,WasteListing.quantity_kg).filter(WasteListing.status=="Available").all()
+    return {"rows":build_shortages(demand,supply),"note":"Platform totals from open requirements and available listings right now. Quality limits are not considered, and this is not a prediction."}
 
 # --- admin panel ---
 import sys

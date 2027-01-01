@@ -1,11 +1,11 @@
 """Demand forecasting for SymbioLoop.
 
-Pure Python (no FastAPI / SQLAlchemy / numpy) so it can be tested on its own.
+No FastAPI or SQLAlchemy here, so it can be tested on its own. One model uses scikit-learn.
 
 Pipeline
     1. monthly_series()  - sum records per month, fill months that have no records
-    2. four candidate models - 3-month average (baseline), simple exponential smoothing,
-       damped Holt trend, linear trend. Each model tunes its own parameters on the
+    2. five candidate models - 3-month average (baseline), simple exponential smoothing,
+       damped Holt trend, linear trend, random forest on the previous months (ML). Each model tunes its own parameters on the
        training window only.
     3. rolling-origin backtest on the last TEST_ORIGINS months (forecasting 1-3 months
        ahead each time) -> MAE, RMSE, MAPE per model
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import math
 from typing import Callable, Optional
+
+from sklearn.ensemble import RandomForestRegressor
 
 MIN_POINTS = 12      # fewer months than this -> baseline only, no validation
 TEST_ORIGINS = 6     # number of forecast origins used in the backtest
@@ -150,11 +152,27 @@ def model_linear(y: list, h: int) -> list:
     return _clip([intercept + slope * (n - 1 + step) for step in range(1, h + 1)])
 
 
+LAGS = 3             # months of history the random forest looks at
+
+
+def model_forest(y: list, h: int) -> list:
+    """Random forest: predicts a month from the LAGS months before it, one month at a time."""
+    if len(y) < LAGS + 3:
+        return model_mean3(y, h)
+    rows = [y[t - LAGS:t] for t in range(LAGS, len(y))]
+    forest = RandomForestRegressor(n_estimators=60, min_samples_leaf=2, random_state=42).fit(rows, y[LAGS:])
+    series = list(y)
+    for _ in range(h):
+        series.append(float(forest.predict([series[-LAGS:]])[0]))
+    return _clip(series[len(y):])
+
+
 MODELS: dict[str, tuple[str, Callable]] = {
     "mean3": ("3-month average (baseline)", model_mean3),
     "ses": ("Simple exponential smoothing", model_ses),
     "holt": ("Damped Holt trend", model_holt_damped),
     "linear": ("Linear trend", model_linear),
+    "forest": ("Random forest (machine learning)", model_forest),
 }
 
 

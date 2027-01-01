@@ -7,6 +7,17 @@ import PageTitle from "../components/PageTitle";
 import LineChart from "../components/LineChart";
 import { api } from "../api";
 
+// Save rows as a CSV file that opens in Excel.
+function downloadCsv(filename, rows) {
+  const cell = v => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const blob = new Blob(["\ufeff" + rows.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 const SHOW_HISTORY = 18; // months of history drawn on the chart
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 }));
@@ -28,6 +39,11 @@ export default function Forecast() {
   const [error, setError] = useState("");
   const [source, setSource] = useState("dataset");
   const [product, setProduct] = useState("all");
+  const [shortages, setShortages] = useState(null);
+
+  useEffect(() => {
+    api("/api/shortages").then(setShortages).catch(() => {});
+  }, []);
 
   useEffect(() => {
     setError("");
@@ -64,6 +80,22 @@ export default function Forecast() {
   const selected = models.find(m => m.selected);
   const baseline = models.find(m => m.name === data?.baseline_model);
 
+  const report = () => downloadCsv("forecast-report.csv", [
+    ["SymbioLoop forecast report"],
+    ["Data", data.note],
+    ["Measure", data.measure],
+    ["Product", data.product],
+    ["Model", data.selected_label],
+    ["Result", data.verdict],
+    [],
+    ["Month", "Forecast", "Low (80%)", "High (80%)"],
+    ...forecast.map(f => [f.month, f.value, f.low, f.high]),
+    [],
+    ["Current shortages (platform listings)"],
+    ["Material", "Required kg", "Available kg", "Shortage kg"],
+    ...(shortages?.rows || []).map(r => [r.material, r.required_kg, r.available_kg, r.shortage_kg]),
+  ]);
+
   return (
     <AppShell>
       <PageTitle
@@ -73,6 +105,7 @@ export default function Forecast() {
           <div className="btn-row">
             <button className={source === "dataset" ? "primary small" : "outline-btn"} onClick={() => { setSource("dataset"); setProduct("all"); }}>COA dataset</button>
             <button className={source === "database" ? "primary small" : "outline-btn"} onClick={() => { setSource("database"); setProduct("all"); }}>Platform listings</button>
+            <button className="outline-btn" disabled={!data} onClick={report}>Download report</button>
           </div>
         }
       />
@@ -180,6 +213,22 @@ export default function Forecast() {
             )}
           </Card>
         </>
+      )}
+
+      {shortages && (
+        <Card title="Material Shortages Now" icon={TriangleAlert}>
+          {!shortages.rows.length ? <p className="empty-note">No open requirements or available listings yet.</p> : (
+            <div style={{ overflowX: "auto" }}>
+              <table>
+                <thead><tr><th>Material</th><th>Required (kg)</th><th>Available (kg)</th><th>Shortage (kg)</th></tr></thead>
+                <tbody>{shortages.rows.map(r => (
+                  <tr key={r.material}><td>{r.material}</td><td>{fmt(r.required_kg)}</td><td>{fmt(r.available_kg)}</td><td><b>{fmt(r.shortage_kg)}</b></td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          <p className="muted" style={{ fontSize: 12 }}>{shortages.note}</p>
+        </Card>
       )}
 
       {dataset && (
