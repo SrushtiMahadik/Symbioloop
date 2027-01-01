@@ -172,3 +172,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .quality-table th,.quality-table td{text-align:left;padding:8px 10px;border-bottom:1px solid #e1ece5}
 .quality-table .q-pass{color:#16864b;font-weight:700}
 .quality-table .q-fail{color:#a02a2a;font-weight:700}
+
+/* dashboard */
+.reco-list{margin:0 0 10px;padding-left:20px;line-height:1.9;font-size:13px}
+.reco-list a{color:#16864b;font-weight:700;margin-left:6px}
+.dash-bar{display:grid;grid-template-columns:130px 1fr 60px;gap:10px;align-items:center;margin:8px 0;font-size:13px}
+.dash-bar i{height:10px;border-radius:6px;background:#e6f0ea;overflow:hidden}
+.dash-bar em{display:block;height:100%;background:#159451}
+.dash-bar b{text-align:right}

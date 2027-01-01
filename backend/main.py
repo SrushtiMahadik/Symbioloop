@@ -26,6 +26,7 @@ import ai_llm
 import rag
 import quality
 from shortages import build_shortages
+from insights import recommend
 
 APP_DIR = Path(__file__).resolve().parent
 load_dotenv(APP_DIR / ".env")
@@ -1158,6 +1159,29 @@ def shortages(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
     demand=db.query(MaterialRequirement.material_type,MaterialRequirement.quantity_kg).filter(MaterialRequirement.status=="Open").all()
     supply=db.query(WasteListing.material_type,WasteListing.quantity_kg).filter(WasteListing.status=="Available").all()
     return {"rows":build_shortages(demand,supply),"note":"Platform totals from open requirements and available listings right now. Quality limits are not considered, and this is not a prediction."}
+
+# --- dashboard insights ---
+@app.get("/api/dashboard/insights")
+def dashboard_insights(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    mine=db.query(Exchange).filter((Exchange.supplier_id==user.id)|(Exchange.buyer_id==user.id)).all()
+    by_status={name:0 for name in EXCHANGE_TRANSITIONS}
+    for ex in mine:
+        if ex.status in by_status: by_status[ex.status]+=1
+    listings=db.query(WasteListing).filter(WasteListing.owner_id==user.id,WasteListing.status=="Available").all()
+    priced=waste_price_map(db,[w.id for w in listings])
+    rows=shortages(db,user)["rows"]
+    found=matches(db,user,1)
+    items=recommend(
+        has_location=user.latitude is not None and user.longitude is not None,
+        listings=len(listings),
+        requirements=db.query(MaterialRequirement).filter(MaterialRequirement.owner_id==user.id,MaterialRequirement.status=="Open").count(),
+        listings_without_price=sum(1 for w in listings if w.id not in priced),
+        to_answer=[exchange_code(x) for x in mine if x.status=="Requested" and exchange_sender_id(x,db)!=user.id],
+        to_complete=[exchange_code(x) for x in mine if x.status=="Accepted" and x.buyer_id==user.id],
+        top_match=found[0] if found else None,
+        shortage=next((r for r in rows if r["material"]!="Any / unspecified"),None),
+    )
+    return {"recommendations":items,"exchanges_by_status":by_status,"shortages":rows[:5]}
 
 # --- admin panel ---
 import sys
