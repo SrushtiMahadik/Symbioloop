@@ -1,5 +1,6 @@
 """SymbioLoop API. Production-oriented starter backend; no frontend files are modified."""
 from __future__ import annotations
+from statistics import median
 import os, math, hashlib, secrets, json, csv, re
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
@@ -720,6 +721,15 @@ def forecast(db:Session=Depends(get_db),user:Industry=Depends(current_user),peri
         result["warnings"].append(f"The data ends in {result['last_month']}. The forecast starts the month after it, so it may cover months that have already passed.")
     result.update({"source":"synthetic_project_dataset" if source=="dataset" else "live_application_database","measure":measure,"note":note,"products":products,"product":product,"synthetic":source=="dataset"})
     return result
+
+@app.get("/api/price-recommendation")
+def price_recommendation(material:str=Query(min_length=2,max_length=100),db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    """Median asking price of other companies' listings of a compatible material."""
+    rows=db.query(WasteListing,WasteListingPrice).join(WasteListingPrice,WasteListingPrice.waste_id==WasteListing.id).filter(WasteListing.owner_id!=user.id).all()
+    prices=[p.price_per_kg for w,p in rows if material_match(w.material_type,material)]
+    if not prices:
+        return {"suggested_price_per_kg":None,"sample_count":0,"note":"No prices from other listings of this material yet."}
+    return {"suggested_price_per_kg":round(median(prices),2),"min":min(prices),"max":max(prices),"sample_count":len(prices),"note":"Median asking price of listings on this platform; not a market valuation."}
 
 @app.get("/api/optimization")
 def optimization(db:Session=Depends(get_db),user:Industry=Depends(current_user),transport_cost_per_km:float=Query(18,ge=0,le=100000)):

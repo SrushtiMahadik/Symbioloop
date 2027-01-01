@@ -16,7 +16,7 @@ const PROCESS = ["None", "Grinding", "Shredding", "Pelletizing"];
 const empty = {
   form: FORMS[0], polymer: POLYMERS[0], cure: CURE[0], qty: "", unit: "KG", quality: "Good", purity: "85",
   contamination: CONTAM[0], hardness: "", sg: "", from: "2026-10-10", until: "2026-10-30",
-  location: "Pune, Maharashtra", processing: PROCESS[0], description: "",
+  price: "", location: "Pune, Maharashtra", processing: PROCESS[0], description: "",
 };
 
 export default function Waste() {
@@ -30,6 +30,15 @@ export default function Waste() {
   const [visionBusy, setVisionBusy] = useState(false);
   const input = useRef(null);
   const set = k => e => setF({ ...f, [k]: e.target.value });
+
+  const [hint, setHint] = useState(null);
+  useEffect(() => {
+    setHint(null);
+    if (!connected) return;
+    let current = true;
+    import("../api").then(({ api }) => api(`/api/price-recommendation?material=${encodeURIComponent(`${f.polymer} scrap`)}`)).then(h => { if (current) setHint(h); }).catch(() => {});
+    return () => { current = false; };
+  }, [f.polymer, connected]);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -75,6 +84,7 @@ export default function Waste() {
     if (!(qty > 0)) return setMsg({ type: "error", text: "Enter a quantity greater than zero." });
     if (!(purity >= 0 && purity <= 100)) return setMsg({ type: "error", text: "Purity must be between 0 and 100." });
     if (f.until < f.from) return setMsg({ type: "error", text: "Available until must be on or after available from." });
+    if (f.price !== "" && !(Number(f.price) > 0)) return setMsg({ type: "error", text: "Price must be greater than zero, or left empty." });
     try { await addWaste({ ...f, qty, material: `${f.polymer} ${f.form.toLowerCase()}` });
       setMsg({ type: "ok", text: "Listing saved successfully." });
       setF({ ...empty, location: f.location });
@@ -108,6 +118,8 @@ export default function Waste() {
       <label>Contamination<select value={f.contamination} onChange={set("contamination")}>{CONTAM.map(o => <option key={o}>{o}</option>)}</select></label>
       <label>Available Quantity<input type="number" min="0" step="any" value={f.qty} onChange={set("qty")} placeholder="e.g. 500"/></label>
       <label>Unit<select value={f.unit} onChange={set("unit")}><option>KG</option><option>TON</option></select></label>
+      <label>Price per kg (₹, optional)<input type="number" min="0" step="any" value={f.price} onChange={set("price")} placeholder="e.g. 25"/>
+        {hint && <small className="muted">{hint.suggested_price_per_kg ? `Suggested ₹${hint.suggested_price_per_kg}/kg (median of ${hint.sample_count} other listing${hint.sample_count > 1 ? "s" : ""})` : hint.note}</small>}</label>
       <label>Quality<select value={f.quality} onChange={set("quality")}><option>Good</option><option>Average</option><option>Low</option></select></label>
       <label>Purity (%)<input type="number" min="0" max="100" value={f.purity} onChange={set("purity")}/></label>
       <label>Hardness (Shore A, optional)<input type="number" min="0" max="100" value={f.hardness} onChange={set("hardness")} placeholder="e.g. 70"/></label>

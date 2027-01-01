@@ -144,3 +144,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .msg-sources-label{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:#4f6058}
 .source-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:12px;background:#fff;border:1px solid #cbe4d6;color:#16864b;font-size:10px;font-weight:600}
 @media(max-width:600px){.message.ai{max-width:100%}}
+
+/* match score breakdown */
+.score-part{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #eef2ef;font-size:13px}
+.score-part small{display:block;opacity:.7}
