@@ -72,7 +72,7 @@ export default function Matches() {
         <BrainCircuit />
         <div>
           <b>Compatibility matching</b>
-          <p>Material compatibility, quality, quantity and location where coordinates are available.</p>
+          <p>Material and minimum quality must match. Ranked out of 100: quantity fit 40, price 30, straight-line distance 30.</p>
         </div>
         <span>Rule-based</span>
       </div>
@@ -141,12 +141,24 @@ export default function Matches() {
               </div>
             </div>
             <div className="big-score">
-              <span>Compatibility score</span>
-              <b>{m.compatibility_score}%</b>
+              <span>Match score</span>
+              <b>{m.compatibility_score} / {m.max_score}</b>
               <i>
-                <em style={{ width: `${m.compatibility_score}%` }} />
+                <em style={{ width: `${(m.compatibility_score / m.max_score) * 100}%` }} />
               </i>
             </div>
+            {Object.entries(m.score_breakdown || {}).map(([key, part]) => (
+              <div className="score-part" key={key}>
+                <span>{part.label}<small>{part.display}</small></span>
+                <b>{part.points} / {part.weight}</b>
+              </div>
+            ))}
+            {m.distance_km != null && (
+              <p>
+                <b>Estimated transport:</b> ₹{Math.round(m.distance_km * 18).toLocaleString()} (₹18/km, straight-line){" "}
+                <a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&origin=${m.supplier.latitude},${m.supplier.longitude}&destination=${m.buyer.latitude},${m.buyer.longitude}`}>View road route</a>
+              </p>
+            )}
             <p><b>Material:</b> {m.material_type}</p>
             <p><b>Suggested quantity:</b> {m.suggested_quantity_kg} kg</p>
             <p><b>Quality:</b> {m.quality_percent}% · <b>Available:</b> {m.available_kg} kg · <b>Required:</b> {m.required_kg} kg</p>

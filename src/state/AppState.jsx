@@ -30,7 +30,7 @@ export function AppStateProvider({ children }) {
   useEffect(() => { if (!getToken()) { try { localStorage.setItem(KEY, JSON.stringify({ waste, requirements })); } catch {} } }, [waste, requirements]);
   const addWaste = async w => {
     if (getToken()) {
-      const item = await api("/api/waste", { method: "POST", body: JSON.stringify({ material_type: `${w.polymer || "Rubber"} ${w.form || w.material || "scrap"}`, quantity_kg: Number(w.qty) * ((w.unit || "KG") === "TON" ? 1000 : 1), quality_percent: Number(w.purity ?? (w.quality === "Good" ? 85 : w.quality === "Average" ? 65 : 40)), description: [w.description, `Form: ${w.form || "unspecified"}`, `Cure: ${w.cure || "unspecified"}`, `Contamination: ${w.contamination || "unspecified"}`, `Processing: ${w.processing || "unspecified"}`].filter(Boolean).join(" | "), location: w.location || "", status: "Available" }) });
+      const item = await api("/api/waste", { method: "POST", body: JSON.stringify({ material_type: `${w.polymer || "Rubber"} ${w.form || w.material || "scrap"}`, quantity_kg: Number(w.qty) * ((w.unit || "KG") === "TON" ? 1000 : 1), quality_percent: Number(w.purity ?? (w.quality === "Good" ? 85 : w.quality === "Average" ? 65 : 40)), description: [w.description, `Form: ${w.form || "unspecified"}`, `Cure: ${w.cure || "unspecified"}`, `Contamination: ${w.contamination || "unspecified"}`, `Processing: ${w.processing || "unspecified"}`].filter(Boolean).join(" | "), location: w.location || "", status: "Available", price_per_kg: w.price ? Number(w.price) : null }) });
       setWaste(l => [mapWaste(item), ...l]); return item;
     }
     setWaste(l => [{ ...w, id: Date.now(), status: "Available", date: today() }, ...l]);

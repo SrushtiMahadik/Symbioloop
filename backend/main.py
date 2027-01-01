@@ -1,5 +1,6 @@
 """SymbioLoop API. Production-oriented starter backend; no frontend files are modified."""
 from __future__ import annotations
+from statistics import median
 import os, math, hashlib, secrets, json, csv, re
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
@@ -721,6 +722,15 @@ def forecast(db:Session=Depends(get_db),user:Industry=Depends(current_user),peri
     result.update({"source":"synthetic_project_dataset" if source=="dataset" else "live_application_database","measure":measure,"note":note,"products":products,"product":product,"synthetic":source=="dataset"})
     return result
 
+@app.get("/api/price-recommendation")
+def price_recommendation(material:str=Query(min_length=2,max_length=100),db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    """Median asking price of other companies' listings of a compatible material."""
+    rows=db.query(WasteListing,WasteListingPrice).join(WasteListingPrice,WasteListingPrice.waste_id==WasteListing.id).filter(WasteListing.owner_id!=user.id).all()
+    prices=[p.price_per_kg for w,p in rows if material_match(w.material_type,material)]
+    if not prices:
+        return {"suggested_price_per_kg":None,"sample_count":0,"note":"No prices from other listings of this material yet."}
+    return {"suggested_price_per_kg":round(median(prices),2),"min":min(prices),"max":max(prices),"sample_count":len(prices),"note":"Median asking price of listings on this platform; not a market valuation."}
+
 @app.get("/api/optimization")
 def optimization(db:Session=Depends(get_db),user:Industry=Depends(current_user),transport_cost_per_km:float=Query(18,ge=0,le=100000)):
     candidates=[]
@@ -1117,3 +1127,8 @@ def dashboard(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
 @app.get("/api/modules")
 def modules():
     return {"modules":[{"name":"Authentication","status":"implemented"},{"name":"Waste management","status":"implemented"},{"name":"Material requirements","status":"implemented"},{"name":"Rule-based matching","status":"implemented"},{"name":"Exchange workflow","status":"implemented"},{"name":"Demand forecast","status":"statistical models with rolling backtest (MAE, RMSE, MAPE)"},{"name":"Cost optimization","status":"estimated; requires coordinates for distances"},{"name":"Assistant","status":"Groq LLM with scoped DB helpers and TF-IDF document retrieval" if ai_llm.is_configured() else "Groq API key not configured"},{"name":"Rubber image classification","status":"requires trained model/dataset"},{"name":"Sustainability","status":"database-derived; CO2 estimate uses a configurable emission factor"}]}
+
+# --- admin panel ---
+import sys
+from admin import build_router
+app.include_router(build_router(sys.modules[__name__]))
