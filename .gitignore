@@ -10,4 +10,5 @@ backend/*.db
 __pycache__/
 *.pyc
 *.db
-.vscode/
+.vscode/backend/dataset_test/
+backend/models/*.pt
