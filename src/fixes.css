@@ -180,3 +180,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .dash-bar i{height:10px;border-radius:6px;background:#e6f0ea;overflow:hidden}
 .dash-bar em{display:block;height:100%;background:#159451}
 .dash-bar b{text-align:right}
+
+/* route planner */
+.route-stops{display:grid;gap:6px;margin:10px 0;font-size:13px}
+.route-cost{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+.route-cost input{width:90px;padding:6px 8px}
+.route-result{margin-top:14px;font-size:13px}
+.route-result a{color:#16864b;font-weight:700}

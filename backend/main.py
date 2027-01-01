@@ -27,6 +27,7 @@ import rag
 import quality
 from shortages import build_shortages
 from insights import recommend
+from route import plan_route, MAX_STOPS
 
 APP_DIR = Path(__file__).resolve().parent
 load_dotenv(APP_DIR / ".env")
@@ -1182,6 +1183,36 @@ def dashboard_insights(db:Session=Depends(get_db),user:Industry=Depends(current_
         shortage=next((r for r in rows if r["material"]!="Any / unspecified"),None),
     )
     return {"recommendations":items,"exchanges_by_status":by_status,"shortages":rows[:5]}
+
+# --- pickup route ---
+class RouteIn(BaseModel): stop_ids:List[int]; cost_per_km:float=Field(default=18,ge=0,le=100000)
+
+def route_stops(db:Session,user:Industry)->list[dict]:
+    """Companies with a location that this company has a match or an open exchange with."""
+    ids=set()
+    for found in matches(db,user,500):
+        ids.update((found["supplier"]["id"],found["buyer"]["id"]))
+    for ex in db.query(Exchange).filter((Exchange.supplier_id==user.id)|(Exchange.buyer_id==user.id),Exchange.status.in_(["Requested","Accepted"])).all():
+        ids.update((ex.supplier_id,ex.buyer_id))
+    ids.discard(user.id)
+    rows=db.query(Industry).filter(Industry.id.in_(ids),Industry.is_active==True).order_by(Industry.name).all()
+    return [public_industry(x) for x in rows if x.latitude is not None and x.longitude is not None]
+
+@app.get("/api/route/stops")
+def get_route_stops(db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    return {"has_location":user.latitude is not None and user.longitude is not None,"max_stops":MAX_STOPS,"stops":route_stops(db,user)}
+
+@app.post("/api/route/plan")
+def post_route_plan(data:RouteIn,db:Session=Depends(get_db),user:Industry=Depends(current_user)):
+    if user.latitude is None or user.longitude is None: raise HTTPException(400,"Add your latitude and longitude in My Profile first")
+    allowed={s["id"]:s for s in route_stops(db,user)}
+    wanted=list(dict.fromkeys(data.stop_ids))
+    if any(i not in allowed for i in wanted): raise HTTPException(400,"One of the chosen companies is not available as a stop")
+    try:
+        result=plan_route((user.latitude,user.longitude),[allowed[i] for i in wanted])
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    return {**result,"start":public_industry(user),"estimated_cost":round(result["total_km"]*data.cost_per_km,2)}
 
 # --- admin panel ---
 import sys
